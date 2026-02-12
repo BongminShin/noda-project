@@ -1,0 +1,34 @@
+FROM node:20-alpine AS base
+WORKDIR /app
+
+# Install dependencies
+COPY package.json ./
+COPY packages/shared/package.json ./packages/shared/
+COPY packages/server/package.json ./packages/server/
+RUN npm install --workspace=packages/shared --workspace=packages/server
+
+# Copy source
+COPY tsconfig.base.json ./
+COPY packages/shared/ ./packages/shared/
+COPY packages/server/ ./packages/server/
+
+# Build shared + server
+RUN npm run build --workspace=packages/shared
+RUN npm run build --workspace=packages/server
+
+# Production stage
+FROM node:20-alpine
+WORKDIR /app
+
+COPY --from=base /app/package.json ./
+COPY --from=base /app/packages/shared/package.json ./packages/shared/
+COPY --from=base /app/packages/shared/dist/ ./packages/shared/dist/
+COPY --from=base /app/packages/server/package.json ./packages/server/
+COPY --from=base /app/packages/server/dist/ ./packages/server/dist/
+COPY --from=base /app/packages/server/src/admin/ ./packages/server/dist/admin/
+COPY --from=base /app/node_modules/ ./node_modules/
+
+EXPOSE 4000
+
+# Run migrations then start
+CMD ["sh", "-c", "node packages/server/dist/db/migrate.js && node packages/server/dist/index.js"]

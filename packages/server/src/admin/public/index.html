@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Noda Admin Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a; --surface: #1e293b; --border: #334155;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #3b82f6;
+      --success: #22c55e; --error: #ef4444; --warning: #f59e0b;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+    h1 { font-size: 24px; margin-bottom: 24px; }
+    h2 { font-size: 18px; margin-bottom: 16px; color: var(--muted); }
+
+    .stats-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px; margin-bottom: 32px;
+    }
+    .stat-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px;
+    }
+    .stat-card .label { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    .stat-card .value { font-size: 28px; font-weight: 700; }
+    .stat-card .value.success { color: var(--success); }
+    .stat-card .value.error { color: var(--error); }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px; margin-bottom: 16px;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+    td { font-size: 14px; }
+
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 9999px;
+      font-size: 12px; font-weight: 600;
+    }
+    .badge.queued { background: #1e40af33; color: #60a5fa; }
+    .badge.running { background: #ca8a0433; color: var(--warning); }
+    .badge.completed { background: #16a34a33; color: var(--success); }
+    .badge.failed { background: #dc262633; color: var(--error); }
+    .badge.cancelled { background: #64748b33; color: var(--muted); }
+
+    .login-form {
+      max-width: 400px; margin: 100px auto; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 12px; padding: 32px;
+    }
+    .login-form input {
+      width: 100%; padding: 10px 12px; margin-bottom: 12px;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); font-size: 14px;
+    }
+    .login-form button, .refresh-btn {
+      padding: 10px 20px; background: var(--accent); color: white;
+      border: none; border-radius: 8px; cursor: pointer; font-size: 14px;
+    }
+    .refresh-btn { margin-bottom: 16px; }
+    .error-msg { color: var(--error); font-size: 13px; margin-bottom: 8px; }
+    #app { display: none; }
+  </style>
+</head>
+<body>
+  <!-- Login -->
+  <div id="login" class="login-form">
+    <h1>Noda Admin</h1>
+    <div id="login-error" class="error-msg"></div>
+    <input id="email" type="email" placeholder="Email" value="admin@noda.dev" />
+    <input id="password" type="password" placeholder="Password" value="admin123!" />
+    <button onclick="login()">Login</button>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="app" class="container">
+    <h1>Noda Admin Dashboard</h1>
+    <button class="refresh-btn" onclick="loadDashboard()">Refresh</button>
+
+    <div class="stats-grid" id="stats"></div>
+
+    <h2>Recent Runs</h2>
+    <div class="card">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Workflow</th><th>Status</th><th>Created</th></tr>
+        </thead>
+        <tbody id="runs-table"></tbody>
+      </table>
+    </div>
+
+    <h2>Queue Status</h2>
+    <div class="stats-grid" id="queue-stats"></div>
+
+    <h2>Audit Log (latest 20)</h2>
+    <div class="card">
+      <table>
+        <thead>
+          <tr><th>Time</th><th>User</th><th>Action</th><th>Resource</th></tr>
+        </thead>
+        <tbody id="audit-table"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const API = '/api/v1';
+    let token = localStorage.getItem('noda_admin_token');
+
+    if (token) showDashboard();
+
+    async function login() {
+      const email = document.getElementById('email').value;
+      const password = document.getElementById('password').value;
+      try {
+        const res = await fetch(`${API}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        if (!res.ok) throw new Error('Invalid credentials');
+        const data = await res.json();
+        token = data.accessToken;
+        localStorage.setItem('noda_admin_token', token);
+        showDashboard();
+      } catch (e) {
+        document.getElementById('login-error').textContent = e.message;
+      }
+    }
+
+    function showDashboard() {
+      document.getElementById('login').style.display = 'none';
+      document.getElementById('app').style.display = 'block';
+      loadDashboard();
+    }
+
+    async function api(path) {
+      const res = await fetch(`${API}${path}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        localStorage.removeItem('noda_admin_token');
+        location.reload();
+      }
+      return res.json();
+    }
+
+    async function loadDashboard() {
+      try {
+        const [dash, audit] = await Promise.all([
+          api('/admin/dashboard'),
+          api('/admin/audit-log?pageSize=20'),
+        ]);
+
+        // Stats
+        document.getElementById('stats').innerHTML = `
+          <div class="stat-card"><div class="label">Users</div><div class="value">${dash.totalUsers}</div></div>
+          <div class="stat-card"><div class="label">Workflows</div><div class="value">${dash.totalWorkflows}</div></div>
+          <div class="stat-card"><div class="label">Total Runs</div><div class="value">${dash.totalRuns}</div></div>
+          <div class="stat-card"><div class="label">Failure Rate</div><div class="value ${dash.failureRate > 0.1 ? 'error' : 'success'}">${(dash.failureRate * 100).toFixed(1)}%</div></div>
+          <div class="stat-card"><div class="label">Avg Duration</div><div class="value">${(dash.avgDurationMs / 1000).toFixed(1)}s</div></div>
+        `;
+
+        // Queue
+        const q = dash.queue || {};
+        document.getElementById('queue-stats').innerHTML = `
+          <div class="stat-card"><div class="label">Waiting</div><div class="value">${q.waiting || 0}</div></div>
+          <div class="stat-card"><div class="label">Active</div><div class="value">${q.active || 0}</div></div>
+          <div class="stat-card"><div class="label">Completed</div><div class="value success">${q.completed || 0}</div></div>
+          <div class="stat-card"><div class="label">Failed</div><div class="value error">${q.failed || 0}</div></div>
+        `;
+
+        // Runs
+        document.getElementById('runs-table').innerHTML = (dash.recentRuns || [])
+          .map(r => `<tr>
+            <td>${r.id.slice(0, 8)}...</td>
+            <td>${r.workflow_id?.slice(0, 8) || r.workflowId?.slice(0, 8) || '-'}...</td>
+            <td><span class="badge ${r.status}">${r.status}</span></td>
+            <td>${new Date(r.created_at || r.createdAt).toLocaleString()}</td>
+          </tr>`).join('');
+
+        // Audit
+        document.getElementById('audit-table').innerHTML = (audit.data || [])
+          .map(a => `<tr>
+            <td>${new Date(a.timestamp).toLocaleString()}</td>
+            <td>${a.user_id?.slice(0, 8) || a.userId?.slice(0, 8) || '-'}...</td>
+            <td>${a.action}</td>
+            <td>${a.resource} ${a.resource_id?.slice(0, 8) || a.resourceId?.slice(0, 8) || ''}</td>
+          </tr>`).join('');
+
+      } catch (e) {
+        console.error('Dashboard load error:', e);
+      }
+    }
+  </script>
+</body>
+</html>

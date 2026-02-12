@@ -1,0 +1,658 @@
+openapi: 3.1.0
+info:
+  title: Noda API
+  version: 1.0.0
+  description: AI Workflow Orchestration API
+
+servers:
+  - url: http://localhost:4000/api/v1
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Role:
+      type: object
+      required: [id, name, persona]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        persona: { type: string }
+        goals: { type: array, items: { type: string } }
+        constraints: { type: array, items: { type: string } }
+        dos: { type: array, items: { type: string } }
+        donts: { type: array, items: { type: string } }
+        tone: { type: string }
+        toolsAllowed: { type: array, items: { type: string } }
+        qaRubric: { type: array, items: { $ref: '#/components/schemas/RubricItem' } }
+        isTemplate: { type: boolean }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    RubricItem:
+      type: object
+      properties:
+        criterion: { type: string }
+        weight: { type: number }
+        description: { type: string }
+
+    Step:
+      type: object
+      required: [id, type, roleId]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [standard, if_else, loop, parallel] }
+        roleId: { type: string, format: uuid }
+        name: { type: string }
+        instruction: { type: string }
+        inputBindings:
+          type: object
+          additionalProperties: { type: string }
+        outputSchema:
+          type: object
+          description: JSON Schema for expected output
+        runSettings:
+          $ref: '#/components/schemas/RunSettings'
+        children: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        elseChildren: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        condition: { type: string }
+        loopOver: { type: string }
+        channels:
+          type: array
+          items: { type: string }
+        order: { type: integer }
+
+    RunSettings:
+      type: object
+      properties:
+        model: { type: string, default: 'gpt-4o' }
+        temperature: { type: number, default: 0.7 }
+        maxTokens: { type: integer, default: 4096 }
+        enableQA: { type: boolean, default: true }
+
+    Workflow:
+      type: object
+      required: [id, name, steps]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        steps: { type: array, items: { $ref: '#/components/schemas/Step' } }
+        createdBy: { type: string, format: uuid }
+        isTemplate: { type: boolean }
+        tags: { type: array, items: { type: string } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    Run:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        workflowId: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, completed, failed, cancelled] }
+        stepResults: { type: array, items: { $ref: '#/components/schemas/StepResult' } }
+        startedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+        error: { type: string }
+
+    StepResult:
+      type: object
+      properties:
+        stepId: { type: string, format: uuid }
+        status: { type: string, enum: [pending, running, completed, failed, skipped] }
+        output: { type: object }
+        qualityScore: { type: number }
+        suggestions: { type: array, items: { type: string } }
+        tokensUsed: { type: integer }
+        durationMs: { type: integer }
+        logs: { type: array, items: { type: string } }
+
+    Artifact:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        stepId: { type: string, format: uuid }
+        title: { type: string }
+        content: { type: string }
+        format: { type: string, enum: [markdown, json, html, text] }
+        createdAt: { type: string, format: date-time }
+
+    UserSecret:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        provider: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    TelemetryEvent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        event: { type: string }
+        userId: { type: string, format: uuid }
+        metadata: { type: object }
+        timestamp: { type: string, format: date-time }
+
+    PaginatedResponse:
+      type: object
+      properties:
+        data: { type: array, items: {} }
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+
+paths:
+  # ── Auth ──
+  /auth/register:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, name]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                name: { type: string }
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken: { type: string }
+                  refreshToken: { type: string }
+                  user:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      email: { type: string }
+                      name: { type: string }
+                      role: { type: string }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken: { type: string }
+                  refreshToken: { type: string }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '200':
+          description: New tokens
+
+  # ── Roles ──
+  /roles:
+    get:
+      tags: [Roles]
+      summary: List roles (user's + templates)
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, default: 20 }
+        - name: templateOnly
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Paginated roles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+    post:
+      tags: [Roles]
+      summary: Create a role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Role'
+      responses:
+        '201':
+          description: Role created
+
+  /roles/{id}:
+    get:
+      tags: [Roles]
+      summary: Get role by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Role detail
+    put:
+      tags: [Roles]
+      summary: Update role
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Role'
+      responses:
+        '200':
+          description: Updated
+    delete:
+      tags: [Roles]
+      summary: Delete role
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Deleted
+
+  # ── Workflows ──
+  /workflows:
+    get:
+      tags: [Workflows]
+      summary: List workflows
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Paginated workflows
+    post:
+      tags: [Workflows]
+      summary: Create a workflow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Workflow'
+      responses:
+        '201':
+          description: Created
+
+  /workflows/{id}:
+    get:
+      tags: [Workflows]
+      summary: Get workflow
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Workflow detail
+    put:
+      tags: [Workflows]
+      summary: Update workflow
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Workflow'
+      responses:
+        '200':
+          description: Updated
+    delete:
+      tags: [Workflows]
+      summary: Delete workflow
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Deleted
+
+  /workflows/{id}/duplicate:
+    post:
+      tags: [Workflows]
+      summary: Duplicate a workflow
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Duplicated workflow
+
+  # ── Runs ──
+  /workflows/{workflowId}/runs:
+    post:
+      tags: [Runs]
+      summary: Start a new run (async)
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inputs: { type: object }
+                idempotencyKey: { type: string }
+      responses:
+        '202':
+          description: Run queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId: { type: string, format: uuid }
+                  status: { type: string, enum: [queued] }
+    get:
+      tags: [Runs]
+      summary: List runs for a workflow
+      parameters:
+        - name: workflowId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Run history
+
+  /runs/{id}:
+    get:
+      tags: [Runs]
+      summary: Get run status + results
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Run detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+
+  /runs/{id}/cancel:
+    post:
+      tags: [Runs]
+      summary: Cancel a running job
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Cancelled
+
+  # ── Artifacts ──
+  /artifacts:
+    get:
+      tags: [Artifacts]
+      summary: List saved artifacts
+      responses:
+        '200':
+          description: Artifacts list
+    post:
+      tags: [Artifacts]
+      summary: Save an artifact from a run result
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Artifact'
+      responses:
+        '201':
+          description: Saved
+
+  /artifacts/{id}:
+    get:
+      tags: [Artifacts]
+      summary: Get artifact
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Artifact detail
+    delete:
+      tags: [Artifacts]
+      summary: Delete artifact
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Deleted
+
+  # ── Secrets ──
+  /secrets:
+    get:
+      tags: [Secrets]
+      summary: List user secrets (names only, no values)
+      responses:
+        '200':
+          description: Secret list
+    post:
+      tags: [Secrets]
+      summary: Store a secret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, value, provider]
+              properties:
+                name: { type: string }
+                value: { type: string }
+                provider: { type: string }
+      responses:
+        '201':
+          description: Stored
+
+  /secrets/{id}:
+    delete:
+      tags: [Secrets]
+      summary: Delete a secret
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Deleted
+
+  # ── Sync ──
+  /sync/push:
+    post:
+      tags: [Sync]
+      summary: Push local changes to server
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                changes:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      table: { type: string }
+                      operation: { type: string, enum: [insert, update, delete] }
+                      data: { type: object }
+                      localTimestamp: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Sync result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applied: { type: integer }
+                  conflicts: { type: array, items: { type: object } }
+
+  /sync/pull:
+    get:
+      tags: [Sync]
+      summary: Pull server changes since timestamp
+      parameters:
+        - name: since
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Changes since timestamp
+
+  # ── Telemetry ──
+  /telemetry/events:
+    post:
+      tags: [Telemetry]
+      summary: Record telemetry events
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                events:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/TelemetryEvent'
+      responses:
+        '202':
+          description: Accepted
+
+  # ── Admin ──
+  /admin/dashboard:
+    get:
+      tags: [Admin]
+      summary: Get dashboard stats
+      responses:
+        '200':
+          description: Dashboard data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalUsers: { type: integer }
+                  totalWorkflows: { type: integer }
+                  totalRuns: { type: integer }
+                  recentRuns: { type: array, items: { $ref: '#/components/schemas/Run' } }
+                  failureRate: { type: number }
+                  avgDurationMs: { type: number }
+
+  /admin/audit-log:
+    get:
+      tags: [Admin]
+      summary: Query audit log
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: userId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: action
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Audit log entries
+
+  /admin/jobs:
+    get:
+      tags: [Admin]
+      summary: List queue jobs
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [waiting, active, completed, failed] }
+      responses:
+        '200':
+          description: Job list
